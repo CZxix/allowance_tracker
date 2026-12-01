@@ -14,7 +14,8 @@ enum ExpenseCategory {
   final Color color;
 }
 
-/// Plain data class. Member 2 can add toMap()/fromMap() for SQLite or Hive.
+/// Plain data class. toMap()/fromMap() convert it to and from the
+/// format that is saved in Hive.
 class AppTransaction {
   final int? id;
   final String title;
@@ -47,6 +48,26 @@ class AppTransaction {
       category: category ?? this.category,
       date: date ?? this.date,
       isIncome: isIncome ?? this.isIncome,
+    );
+  }
+
+  Map<String, dynamic> toMap() => {
+        'id': id,
+        'title': title,
+        'amount': amount,
+        'category': category.name,
+        'date': date.toIso8601String(),
+        'isIncome': isIncome,
+      };
+
+  factory AppTransaction.fromMap(Map<String, dynamic> map) {
+    return AppTransaction(
+      id: map['id'] as int?,
+      title: map['title'] as String,
+      amount: (map['amount'] as num).toDouble(),
+      category: ExpenseCategory.values.byName(map['category'] as String),
+      date: DateTime.parse(map['date'] as String),
+      isIncome: map['isIncome'] as bool? ?? false,
     );
   }
 }
