@@ -1,19 +1,71 @@
+import 'dart:convert';
 import 'package:flutter/foundation.dart';
+import 'package:hive/hive.dart';
 import '../models/transaction.dart';
 import 'dummy_data.dart';
 
 /// App-wide state. Screens listen to this and rebuild when data changes.
-///
-/// MEMBER 2: replace the list/map operations below with SQLite/Hive calls.
-/// Keep the method names and getters and no screen needs to change.
-/// Call notifyListeners() after every change.
+/// Data is saved in a Hive box. If init() is never called (as in the
+/// tests), the store simply works in memory.
 class TransactionStore extends ChangeNotifier {
   TransactionStore._();
   static final TransactionStore instance = TransactionStore._();
 
-  final List<AppTransaction> _items = DummyData.seed;
+  static const _boxName = 'allowance_data';
+
+  Box? _box;
+  final List<AppTransaction> _items = [...DummyData.seed];
   final Map<ExpenseCategory, double> _limits = {};
   int _nextId = 100;
+
+  // ---- Storage -------------------------------------------------------------
+
+  /// Call once at startup (after Hive.initFlutter()).
+  Future<void> init() async {
+    _box = await Hive.openBox(_boxName);
+    final box = _box!;
+
+    final rawItems = box.get('items') as String?;
+    if (rawItems == null) {
+      // Very first launch: keep the sample data and save it.
+      _save();
+      return;
+    }
+
+    _items
+      ..clear()
+      ..addAll((jsonDecode(rawItems) as List)
+          .map((e) => AppTransaction.fromMap(Map<String, dynamic>.from(e))));
+
+    _limits.clear();
+    final rawLimits = box.get('limits') as String?;
+    if (rawLimits != null) {
+      (jsonDecode(rawLimits) as Map<String, dynamic>).forEach((name, value) {
+        _limits[ExpenseCategory.values.byName(name)] =
+            (value as num).toDouble();
+      });
+    }
+
+    final maxId = _items.fold<int>(0, (m, t) => (t.id ?? 0) > m ? t.id! : m);
+    _nextId = (box.get('nextId') as int?) ?? maxId + 1;
+    if (_nextId <= maxId) _nextId = maxId + 1;
+  }
+
+  void _save() {
+    final box = _box;
+    if (box == null) return; // in-memory mode (tests)
+    box.put('items', jsonEncode(_items.map((t) => t.toMap()).toList()));
+    box.put('limits',
+        jsonEncode({for (final e in _limits.entries) e.key.name: e.value}));
+    box.put('nextId', _nextId);
+  }
+
+  void _changed() {
+    _save();
+    notifyListeners();
+  }
+
+  // ---- Getters ---------------------------------------------------------------
 
   /// Newest first.
   List<AppTransaction> get items {
@@ -44,7 +96,7 @@ class TransactionStore extends ChangeNotifier {
           .where((t) => t.category == category)
           .fold(0.0, (s, t) => s + t.amount);
 
-  // ---- Monthly category limits -------------------------------------------
+  // ---- Monthly category limits -----------------------------------------------
 
   Map<ExpenseCategory, double> get limits => Map.unmodifiable(_limits);
 
@@ -55,38 +107,38 @@ class TransactionStore extends ChangeNotifier {
     } else {
       _limits[category] = value;
     }
-    notifyListeners();
+    _changed();
   }
 
-  // ---- Add / edit / delete -----------------------------------------------
+  // ---- Add / edit / delete -----------------------------------------------------
 
   void add(AppTransaction t) {
     _items.add(t.copyWith(id: _nextId++));
-    notifyListeners();
+    _changed();
   }
 
   void update(AppTransaction t) {
     final i = _items.indexWhere((x) => x.id == t.id);
     if (i == -1) return;
     _items[i] = t;
-    notifyListeners();
+    _changed();
   }
 
   void delete(int id) {
     _items.removeWhere((t) => t.id == id);
-    notifyListeners();
+    _changed();
   }
 
   /// Puts a deleted item back (used by Undo).
   void restore(AppTransaction t) {
     _items.add(t);
-    notifyListeners();
+    _changed();
   }
 
   void clearAll() {
     _items.clear();
     _limits.clear();
-    notifyListeners();
+    _changed();
   }
 
   void resetToSample() {
@@ -94,6 +146,6 @@ class TransactionStore extends ChangeNotifier {
       ..clear()
       ..addAll(DummyData.seed);
     _limits.clear();
-    notifyListeners();
+    _changed();
   }
 }
